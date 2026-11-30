@@ -78,3 +78,25 @@ export const updateUser = mutation({
     return null;
   },
 });
+
+/**
+ * Admin-only: set the `trustedLender` flag on a target user.
+ */
+export const setTrustedLender = mutation({
+  args: {
+    userId: v.id("users"),
+    trustedLender: v.boolean(),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    await requireAdmin(ctx);
+
+    const target = await ctx.db.get(args.userId);
+    if (target === null) {
+      throw new Error("User not found");
+    }
+
+    await ctx.db.patch(args.userId, { trustedLender: args.trustedLender });
+    return null;
+  },
+});

@@ -1,0 +1,274 @@
+import { v } from "convex/values";
+import schema from "./schema";
+import type { Doc, Id } from "./_generated/dataModel";
+import type { QueryCtx } from "./_generated/server";
+import { mutation, query } from "./_generated/server";
+import {
+  assertCanActOnLoanRequest,
+  requireAdmin,
+  requireUser,
+} from "./lib/auth";
+import { categoryValidator } from "./tools";
+
+const statusValidator = v.union(
+  v.literal("pending"),
+  v.literal("approved"),
+  v.literal("declined"),
+  v.literal("returned"),
+);
+
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+/** A loan row joined with its tool and the relevant other party for display. */
+type LoanRequestSummary = {
+  _id: Id<"loans">;
+  status: Doc<"loans">["status"];
+  startDate: string;
+  endDate: string;
+  tool: { _id: Id<"tools">; name: string; category: Doc<"tools">["category"] } | null;
+  counterparty: {
+    _id: Id<"users">;
+    name: string;
+    email: string;
+    trustedLender: boolean;
+  } | null;
+};
+
+const loanRequestSummaryValidator = v.object({
+  _id: v.id("loans"),
+  status: statusValidator,
+  startDate: v.string(),
+  endDate: v.string(),
+  tool: v.union(
+    v.object({ _id: v.id("tools"), name: v.string(), category: categoryValidator }),
+    v.null(),
+  ),
+  counterparty: v.union(
+    v.object({
+      _id: v.id("users"),
+      name: v.string(),
+      email: v.string(),
+      trustedLender: v.boolean(),
+    }),
+    v.null(),
+  ),
+});
+
+/**
+ * Join each loan with its tool and either the owner or the borrower.
+ * `counterparty` is the party the caller is *not*: "owner" for a borrower's
+ * own requests, "borrower" for a lender's incoming requests.
+ */
+async function toRequestSummaries(
+  ctx: QueryCtx,
+  loans: Doc<"loans">[],
+  counterparty: "owner" | "borrower",
+): Promise<LoanRequestSummary[]> {
+  const summaries: LoanRequestSummary[] = [];
+
+  for (const loan of loans) {
+    const tool = await ctx.db.get(loan.toolId);
+    const otherId = counterparty === "owner" ? loan.ownerId : loan.borrowerId;
+    const other = await ctx.db.get(otherId);
+
+    summaries.push({
+      _id: loan._id,
+      status: loan.status,
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+      tool: tool
+        ? { _id: tool._id, name: tool.name, category: tool.category }
+        : null,
+      counterparty: other
+        ? {
+            _id: other._id,
+            name: other.name,
+            email: other.email,
+            trustedLender: other.trustedLender,
+          }
+        : null,
+    });
+  }
+
+  return summaries;
+}
+
+/**
+ * Create a pending borrow request for the authenticated caller.
+ *
+ * Validates the date range, requires the tool to exist, forbids borrowing your
+ * own tool, and rejects requests that overlap an already-approved loan.
+ */
+export const requestBorrow = mutation({
+  args: {
+    toolId: v.id("tools"),
+    startDate: v.string(),
+    endDate: v.string(),
+  },
+  returns: v.id("loans"),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+
+    if (!ISO_DATE.test(args.startDate) || !ISO_DATE.test(args.endDate)) {
+      throw new Error("Dates must use YYYY-MM-DD format");
+    }
+    if (args.startDate > args.endDate) {
+      throw new Error("startDate must be on or before endDate");
+    }
+
+    const tool = await ctx.db.get(args.toolId);
+    if (tool === null) {
+      throw new Error("Tool not found");
+    }
+    if (tool.ownerId === user._id) {
+      throw new Error("You cannot borrow your own tool");
+    }
+
+    const existing = await ctx.db
+      .query("loans")
+      .withIndex("by_tool", (q) => q.eq("toolId", args.toolId))
+      .take(200);
+
+    const hasConflict = existing.some(
+      (loan) =>
+        loan.status === "approved" &&
+        args.startDate <= loan.endDate &&
+        loan.startDate <= args.endDate,
+    );
+    if (hasConflict) {
+      throw new Error("Tool is already booked for the selected dates");
+    }
+
+    return await ctx.db.insert("loans", {
+      toolId: args.toolId,
+      ownerId: tool.ownerId,
+      borrowerId: user._id,
+      startDate: args.startDate,
+      endDate: args.endDate,
+      status: "pending",
+    });
+  },
+});
+
+/**
+ * Approve or decline a pending request. Owner (or admin) only; the loan must
+ * still be `pending`. Approving takes the tool offline and releases any other
+ * conflicting pending requests so a tool is never double-booked.
+ */
+export const respondToRequest = mutation({
+  args: {
+    loanId: v.id("loans"),
+    decision: v.union(v.literal("approved"), v.literal("declined")),
+  },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const loan = await ctx.db.get(args.loanId);
+    if (loan === null) {
+      throw new Error("Loan not found");
+    }
+
+    await assertCanActOnLoanRequest(
+      ctx,
+      loan,
+      args.decision === "approved" ? "approve" : "decline",
+    );
+
+    if (args.decision === "declined") {
+      await ctx.db.patch(loan._id, { status: "declined" });
+      return null;
+    }
+
+    const siblings = await ctx.db
+      .query("loans")
+      .withIndex("by_tool", (q) => q.eq("toolId", loan.toolId))
+      .take(200);
+
+    for (const sibling of siblings) {
+      if (sibling._id === loan._id) continue;
+      const overlaps =
+        loan.startDate <= sibling.endDate && sibling.startDate <= loan.endDate;
+      if (!overlaps) continue;
+
+      if (sibling.status === "approved") {
+        throw new Error("Tool is already booked for the selected dates");
+      }
+      if (sibling.status === "pending") {
+        await ctx.db.patch(sibling._id, { status: "declined" });
+      }
+    }
+
+    await ctx.db.patch(loan._id, { status: "approved" });
+    await ctx.db.patch(loan.toolId, { available: false });
+    return null;
+  },
+});
+
+/**
+ * Mark an approved loan as returned. Borrower, owner, or admin only; the tool
+ * becomes available again.
+ */
+export const markReturned = mutation({
+  args: { loanId: v.id("loans") },
+  returns: v.null(),
+  handler: async (ctx, args) => {
+    const loan = await ctx.db.get(args.loanId);
+    if (loan === null) {
+      throw new Error("Loan not found");
+    }
+
+    await assertCanActOnLoanRequest(ctx, loan, "return");
+
+    await ctx.db.patch(loan._id, { status: "returned" });
+    await ctx.db.patch(loan.toolId, { available: true });
+    return null;
+  },
+});
+
+/**
+ * Requests the caller created as a borrower, joined with tool + owner info.
+ */
+export const listMyRequests = query({
+  args: {},
+  returns: v.array(loanRequestSummaryValidator),
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    const loans = await ctx.db
+      .query("loans")
+      .withIndex("by_borrower", (q) => q.eq("borrowerId", user._id))
+      .order("desc")
+      .take(100);
+
+    return await toRequestSummaries(ctx, loans, "owner");
+  },
+});
+
+/**
+ * Requests on the caller's own tools, joined with tool + borrower info.
+ */
+export const listIncomingRequests = query({
+  args: {},
+  returns: v.array(loanRequestSummaryValidator),
+  handler: async (ctx) => {
+    const user = await requireUser(ctx);
+    const loans = await ctx.db
+      .query("loans")
+      .withIndex("by_owner", (q) => q.eq("ownerId", user._id))
+      .order("desc")
+      .take(100);
+
+    return await toRequestSummaries(ctx, loans, "borrower");
+  },
+});
+
+/**
+ * Admin oversight: every loan on the platform (bounded to 200 rows, newest first).
+ */
+export const listAllLoans = query({
+  args: {},
+  returns: v.array(schema.doc("loans")),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+
+    return await ctx.db.query("loans").order("desc").take(200);
+  },
+});
