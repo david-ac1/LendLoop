@@ -272,3 +272,53 @@ export const listAllLoans = query({
     return await ctx.db.query("loans").order("desc").take(200);
   },
 });
+
+/**
+ * Recorded automation activity for a single loan, newest first.
+ *
+ * Readable by the loan's borrower, its owner, or an admin — nobody else.
+ */
+export const eventsForLoan = query({
+  args: { loanId: v.id("loans") },
+  returns: v.array(
+    v.object({
+      _id: v.id("automationEvents"),
+      eventType: v.union(
+        v.literal("request_created"),
+        v.literal("status_changed"),
+        v.literal("overdue_reminder"),
+      ),
+      summary: v.string(),
+      createdAt: v.number(),
+    }),
+  ),
+  handler: async (ctx, args) => {
+    const user = await requireUser(ctx);
+
+    const loan = await ctx.db.get(args.loanId);
+    if (loan === null) {
+      throw new Error("Loan not found");
+    }
+
+    const isParty =
+      loan.borrowerId === user._id ||
+      loan.ownerId === user._id ||
+      user.role === "admin";
+    if (!isParty) {
+      throw new Error("Forbidden: not a party to this loan");
+    }
+
+    const events = await ctx.db
+      .query("automationEvents")
+      .withIndex("by_loan", (q) => q.eq("loanId", args.loanId))
+      .order("desc")
+      .take(50);
+
+    return events.map((event) => ({
+      _id: event._id,
+      eventType: event.eventType,
+      summary: event.summary,
+      createdAt: event.createdAt,
+    }));
+  },
+});

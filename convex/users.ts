@@ -1,5 +1,6 @@
 import { v } from "convex/values";
-import { mutation } from "./_generated/server";
+import schema from "./schema";
+import { mutation, query } from "./_generated/server";
 import { requireAdmin } from "./lib/auth";
 
 /**
@@ -98,5 +99,57 @@ export const setTrustedLender = mutation({
 
     await ctx.db.patch(args.userId, { trustedLender: args.trustedLender });
     return null;
+  },
+});
+
+/**
+ * Read the caller's own `users` document (self-scoped).
+ *
+ * Returns `null` — rather than throwing — when the caller is signed out or not
+ * yet provisioned, so the UI can render the sync/loading state without an error.
+ */
+export const me = query({
+  args: {},
+  returns: v.union(schema.doc("users"), v.null()),
+  handler: async (ctx) => {
+    const identity = await ctx.auth.getUserIdentity();
+    if (identity === null) {
+      return null;
+    }
+
+    return await ctx.db
+      .query("users")
+      .withIndex("by_clerkId", (q) => q.eq("clerkId", identity.subject))
+      .unique();
+  },
+});
+
+/**
+ * Admin-only: list platform users for oversight (e.g. toggling `trustedLender`).
+ *
+ * Never returns `clerkId`. Gated by {@link requireAdmin}.
+ */
+export const listUsers = query({
+  args: {},
+  returns: v.array(
+    v.object({
+      _id: v.id("users"),
+      name: v.string(),
+      email: v.string(),
+      role: v.union(v.literal("user"), v.literal("admin")),
+      trustedLender: v.boolean(),
+    }),
+  ),
+  handler: async (ctx) => {
+    await requireAdmin(ctx);
+
+    const users = await ctx.db.query("users").take(200);
+    return users.map((user) => ({
+      _id: user._id,
+      name: user.name,
+      email: user.email,
+      role: user.role,
+      trustedLender: user.trustedLender,
+    }));
   },
 });

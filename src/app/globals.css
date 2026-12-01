@@ -1,26 +1,110 @@
 @import "tailwindcss";
 
+/* Light mode (default) — warm stone neutrals + amber accent. */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  --bg: #fafaf9;
+  --surface: #ffffff;
+  --text: #1c1917;
+  --muted: #78716c;
+  --border: #e7e5e4;
+
+  --accent: #d97706;
+  --accent-fg: #ffffff;
+  --accent-soft: #fef3c7;
+
+  --pending-bg: #fffbeb;
+  --pending-fg: #92400e;
+  --pending-border: #fde68a;
+
+  --approved-bg: #ecfdf5;
+  --approved-fg: #065f46;
+  --approved-border: #a7f3d0;
+
+  --declined-bg: #fef2f2;
+  --declined-fg: #991b1b;
+  --declined-border: #fecaca;
+
+  --returned-bg: #f5f5f4;
+  --returned-fg: #57534e;
+  --returned-border: #e7e5e4;
+
+  --danger-bg: #fef2f2;
+  --danger-fg: #991b1b;
+  --danger-border: #fecaca;
+}
+
+/* Dark mode — same palette family, inverted for contrast. */
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #1c1917;
+    --surface: #292524;
+    --text: #fafaf9;
+    --muted: #a8a29e;
+    --border: #44403c;
+
+    --accent: #f59e0b;
+    --accent-fg: #1c1917;
+    --accent-soft: #78350f;
+
+    --pending-bg: #78350f;
+    --pending-fg: #fcd34d;
+    --pending-border: #92400e;
+
+    --approved-bg: #064e3b;
+    --approved-fg: #6ee7b7;
+    --approved-border: #047857;
+
+    --declined-bg: #7f1d1d;
+    --declined-fg: #fca5a5;
+    --declined-border: #991b1b;
+
+    --returned-bg: #44403c;
+    --returned-fg: #d6d3d1;
+    --returned-border: #57534e;
+
+    --danger-bg: #7f1d1d;
+    --danger-fg: #fecaca;
+    --danger-border: #991b1b;
+  }
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-text: var(--text);
+  --color-muted: var(--muted);
+  --color-border: var(--border);
+
+  --color-accent: var(--accent);
+  --color-accent-fg: var(--accent-fg);
+  --color-accent-soft: var(--accent-soft);
+
+  --color-pending-bg: var(--pending-bg);
+  --color-pending-fg: var(--pending-fg);
+  --color-pending-border: var(--pending-border);
+
+  --color-approved-bg: var(--approved-bg);
+  --color-approved-fg: var(--approved-fg);
+  --color-approved-border: var(--approved-border);
+
+  --color-declined-bg: var(--declined-bg);
+  --color-declined-fg: var(--declined-fg);
+  --color-declined-border: var(--declined-border);
+
+  --color-returned-bg: var(--returned-bg);
+  --color-returned-fg: var(--returned-fg);
+  --color-returned-border: var(--returned-border);
+
+  --color-danger-bg: var(--danger-bg);
+  --color-danger-fg: var(--danger-fg);
+  --color-danger-border: var(--danger-border);
+
   --font-sans: var(--font-geist-sans);
   --font-mono: var(--font-geist-mono);
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
-}
-
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-geist-sans), ui-sans-serif, system-ui, -apple-system, sans-serif;
 }
