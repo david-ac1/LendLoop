@@ -4,6 +4,8 @@
 
 LendLoop is a neighborhood tool-lending board. Members list tools, request date-bounded loans, and manage approvals and returns. Convex enforces access rules and stores the application data; n8n handles signed request notifications and the scheduled overdue-reminder workflow.
 
+**Live deployment:** <https://lend-loop-steel.vercel.app/>
+
 ## Stack
 
 - Next.js App Router, React, and TypeScript
@@ -20,8 +22,10 @@ Prerequisites: Node.js compatible with Next.js 16, Docker Desktop with Compose, 
 1. Install dependencies:
 
    ```bash
-   npm install --legacy-peer-deps
+   npm install
    ```
+
+   The committed `.npmrc` sets `legacy-peer-deps=true`, which resolves the `vitest`/`@types/node` peer range. Vercel relies on the same file.
 
 2. Create local environment files and configure Clerk:
 
@@ -102,6 +106,32 @@ Keep local values in ignored `.env.local` and `.env` files. `.env.example` conta
 | `CONVEX_SITE_URL` | Docker `.env` / n8n | Convex `.convex.site` base URL used by the overdue-reminder workflow. |
 
 Docker Compose also configures n8n’s local host, port, protocol, and Code-node environment access in `docker-compose.yml`.
+
+## Deployment
+
+LendLoop runs on Vercel backed by a hosted Convex production deployment: <https://lend-loop-steel.vercel.app/>
+
+1. Push the backend and set its production variables:
+
+   ```bash
+   npx convex deploy
+   npx convex env set --prod CLERK_JWT_ISSUER_DOMAIN "https://<your-clerk-issuer>"
+   npx convex env set --prod WEBHOOK_HMAC_SECRET "<strong-random-secret>"
+   ```
+
+   `CLERK_JWT_ISSUER_DOMAIN` is required; the deployment fails to start without it. `N8N_REQUEST_WEBHOOK_URL` is optional in production—when it is unset, outbound dispatch skips gracefully and records a logged no-op event instead of raising an action error. Set it only when a stable public HTTPS n8n host exists.
+
+2. Import the repository into Vercel and confirm the Production variables. The build command stays the default `npm run build`, and no `vercel.json` is required.
+
+   | Variable | Notes |
+   | --- | --- |
+   | `NEXT_PUBLIC_CONVEX_URL` | Required at build time; must point at the Convex production deployment. |
+   | `NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY` | Clerk publishable key, also used at build time. |
+   | `CLERK_SECRET_KEY` | Clerk secret, read by the Clerk middleware at runtime. |
+
+3. Point `CONVEX_SITE_URL` in the n8n environment at the production `https://<deployment>.convex.site` URL so the overdue-reminder workflow signs against production rather than a dev deployment.
+
+Preview deployments are optional. `npx convex deploy` targets a preview deployment when Vercel supplies a preview deploy key.
 
 ## Architecture
 
