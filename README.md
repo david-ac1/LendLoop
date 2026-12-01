@@ -4,6 +4,9 @@
 
 LendLoop is a neighborhood tool-lending board. Members list tools, request date-bounded loans, and manage approvals and returns. Convex enforces access rules and stores the application data; n8n handles signed request notifications and the scheduled overdue-reminder workflow.
 
+<img width="355" height="205" alt="Screenshot 2026-12-01 021828" src="https://github.com/user-attachments/assets/0ba3a35a-1a58-4434-929d-b8b1440bcedc" />
+<img width="947" height="411" alt="Screenshot 2026-12-01 053433" src="https://github.com/user-attachments/assets/961f170d-5495-41e7-997f-2e34d1604877" />
+
 **Live deployment:** <https://lend-loop-steel.vercel.app/>
 
 ## Stack
