@@ -1,7 +1,7 @@
 /// <reference types="vite/client" />
 import { convexTest, type TestConvex } from "convex-test";
 import { describe, expect, test } from "vitest";
-import { api } from "./_generated/api";
+import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
 
@@ -230,5 +230,47 @@ describe("borrow lifecycle", () => {
     await expect(
       t.withIdentity({ subject: "borrower" }).mutation(api.loans.markReturned, { loanId }),
     ).rejects.toThrow(/Invalid transition/);
+  });
+});
+
+describe("automation event recording", () => {
+  test("repeated idempotency keys create only one event", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, "owner");
+    await seedUser(t, "borrower");
+    const toolId = await seedTool(t, "owner");
+    const loanId = await t
+      .withIdentity({ subject: "borrower" })
+      .mutation(api.loans.requestBorrow, {
+        toolId,
+        startDate: "2026-06-01",
+        endDate: "2026-06-02",
+      });
+
+    const event = {
+      loanId,
+      eventType: "request_created" as const,
+      idempotencyKey: `${loanId}:request_created:pending`,
+      summary: "Request notification accepted by n8n.",
+    };
+    const firstId = await t.mutation(
+      internal.notifications.recordAutomationEvent,
+      event,
+    );
+    const secondId = await t.mutation(
+      internal.notifications.recordAutomationEvent,
+      event,
+    );
+
+    expect(secondId).toBe(firstId);
+    const storedEvents = await t.run(async (ctx) =>
+      ctx.db
+        .query("automationEvents")
+        .withIndex("by_idempotencyKey", (q) =>
+          q.eq("idempotencyKey", event.idempotencyKey),
+        )
+        .take(10),
+    );
+    expect(storedEvents).toHaveLength(1);
   });
 });

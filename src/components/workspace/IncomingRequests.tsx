@@ -15,6 +15,7 @@ import {
   Section,
   StatusPill,
 } from "../ui";
+import LatestAutomationActivity from "./LatestAutomationActivity";
 
 type RequestSummary = {
   _id: Id<"loans">;
@@ -80,6 +81,8 @@ function RequestRow({ request }: { request: RequestSummary }) {
         </div>
         <StatusPill status={request.status} />
       </div>
+
+      <LatestAutomationActivity loanId={request._id} />
 
       {request.status === "pending" ? (
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-3">

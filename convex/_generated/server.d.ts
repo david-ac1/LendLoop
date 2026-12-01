@@ -31,6 +31,8 @@ type Env = {
   readonly CONVEX_CLOUD_URL: string;
   readonly CONVEX_SITE_URL: string;
   readonly CLERK_JWT_ISSUER_DOMAIN: string;
+  readonly N8N_REQUEST_WEBHOOK_URL: string | undefined;
+  readonly WEBHOOK_HMAC_SECRET: string | undefined;
 };
 
 /**

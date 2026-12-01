@@ -1,0 +1,54 @@
+{
+  "id": "fba2a281-ae9f-4c69-8673-7fa89e9f724e",
+  "name": "LendLoop Automation Errors",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "8ba09a7e-887e-431d-b1c2-2c7fdd3147d2",
+      "name": "Workflow Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        260,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const error = $input.first().json;\nconst execution = error.execution ?? {};\nreturn [{ json: {\n  alert: 'LendLoop automation workflow failed',\n  workflow: error.workflow?.name ?? 'Unknown workflow',\n  executionId: execution.id ?? null,\n  failedNode: execution.lastNodeExecuted ?? null,\n  message: execution.error?.message ?? 'No error message was provided',\n  capturedAt: new Date().toISOString()\n} }];"
+      },
+      "id": "de0f6ac1-e083-49ba-b830-5ecc361393be",
+      "name": "Format Error Record",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Workflow Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format Error Record",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "versionId": "4cd354f2-c48f-4379-ae53-ef2fd33d6eaf",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

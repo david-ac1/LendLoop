@@ -1,7 +1,8 @@
 import { v } from "convex/values";
+import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
-import type { QueryCtx } from "./_generated/server";
+import type { MutationCtx, QueryCtx } from "./_generated/server";
 import { mutation, query } from "./_generated/server";
 import {
   assertCanActOnLoanRequest,
@@ -18,6 +19,30 @@ const statusValidator = v.union(
 );
 
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
+async function scheduleRequestEvent(
+  ctx: MutationCtx,
+  args: {
+    loanId: Id<"loans">;
+    eventType: "request_created" | "status_changed";
+    status: Doc<"loans">["status"];
+    startDate: string;
+    endDate: string;
+  },
+) {
+  if (
+    typeof process === "undefined" ||
+    !process.env.N8N_REQUEST_WEBHOOK_URL
+  ) {
+    return;
+  }
+
+  await ctx.scheduler.runAfter(
+    0,
+    internal.notifications.dispatchRequestEvent,
+    args,
+  );
+}
 
 /** A loan row joined with its tool and the relevant other party for display. */
 type LoanRequestSummary = {
@@ -139,14 +164,25 @@ export const requestBorrow = mutation({
       throw new Error("Tool is already booked for the selected dates");
     }
 
-    return await ctx.db.insert("loans", {
+    const loan = {
       toolId: args.toolId,
       ownerId: tool.ownerId,
       borrowerId: user._id,
       startDate: args.startDate,
       endDate: args.endDate,
-      status: "pending",
+      status: "pending" as const,
+    };
+    const loanId = await ctx.db.insert("loans", loan);
+
+    await scheduleRequestEvent(ctx, {
+      loanId,
+      eventType: "request_created",
+      status: loan.status,
+      startDate: loan.startDate,
+      endDate: loan.endDate,
     });
+
+    return loanId;
   },
 });
 
@@ -175,6 +211,13 @@ export const respondToRequest = mutation({
 
     if (args.decision === "declined") {
       await ctx.db.patch(loan._id, { status: "declined" });
+      await scheduleRequestEvent(ctx, {
+        loanId: loan._id,
+        eventType: "status_changed",
+        status: "declined",
+        startDate: loan.startDate,
+        endDate: loan.endDate,
+      });
       return null;
     }
 
@@ -194,11 +237,25 @@ export const respondToRequest = mutation({
       }
       if (sibling.status === "pending") {
         await ctx.db.patch(sibling._id, { status: "declined" });
+        await scheduleRequestEvent(ctx, {
+          loanId: sibling._id,
+          eventType: "status_changed",
+          status: "declined",
+          startDate: sibling.startDate,
+          endDate: sibling.endDate,
+        });
       }
     }
 
     await ctx.db.patch(loan._id, { status: "approved" });
     await ctx.db.patch(loan.toolId, { available: false });
+    await scheduleRequestEvent(ctx, {
+      loanId: loan._id,
+      eventType: "status_changed",
+      status: "approved",
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+    });
     return null;
   },
 });
@@ -220,6 +277,13 @@ export const markReturned = mutation({
 
     await ctx.db.patch(loan._id, { status: "returned" });
     await ctx.db.patch(loan.toolId, { available: true });
+    await scheduleRequestEvent(ctx, {
+      loanId: loan._id,
+      eventType: "status_changed",
+      status: "returned",
+      startDate: loan.startDate,
+      endDate: loan.endDate,
+    });
     return null;
   },
 });
@@ -312,7 +376,7 @@ export const eventsForLoan = query({
       .query("automationEvents")
       .withIndex("by_loan", (q) => q.eq("loanId", args.loanId))
       .order("desc")
-      .take(50);
+      .take(10);
 
     return events.map((event) => ({
       _id: event._id,

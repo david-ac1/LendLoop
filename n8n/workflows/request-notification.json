@@ -1,0 +1,59 @@
+{
+  "id": "7df6a9b3-37c4-41fc-9a4e-08f6e60b24b1",
+  "name": "LendLoop Request Notification",
+  "active": true,
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "lendloop/request",
+        "responseMode": "lastNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "712502d7-6676-4f15-a9b6-5f42028d0ec7",
+      "name": "Request Event Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        260,
+        300
+      ],
+      "webhookId": "da7d5af9-8c09-426a-a8cf-4e3839a2c9a4"
+    },
+    {
+"parameters": {"mode": "runOnceForAllItems", "language": "javaScript", "jsCode": "const crypto = require('crypto');\nconst item = $input.first();\nconst rawBase64 = item.binary?.data?.data;\nif (!rawBase64) throw new Error('Missing raw request body');\nconst rawBody = Buffer.from(rawBase64, 'base64').toString('utf8');\nconst payload = JSON.parse(rawBody);\nconst headers = item.json.headers ?? {};\nconst timestamp = headers['x-lendloop-timestamp'];\nconst signature = headers['x-lendloop-signature'];\nconst secret = $env.WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('WEBHOOK_HMAC_SECRET is not configured');\nif (!timestamp || !signature || !/^\\d+$/.test(String(timestamp))) {\n  throw new Error('Missing or invalid LendLoop signature headers');\n}\nif (Math.abs(Math.floor(Date.now() / 1000) - Number(timestamp)) > 300) {\n  throw new Error('LendLoop request timestamp is outside the allowed window');\n}\nconst expected = `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`;\nconst suppliedBytes = Buffer.from(String(signature));\nconst expectedBytes = Buffer.from(expected);\nif (suppliedBytes.length !== expectedBytes.length || !crypto.timingSafeEqual(suppliedBytes, expectedBytes)) {\n  throw new Error('Invalid LendLoop request signature');\n}\nif (!payload.loanId || !['request_created', 'status_changed'].includes(payload.eventType)) {\n  throw new Error('Invalid LendLoop request event payload');\n}\nreturn [{ json: { accepted: true, loanId: payload.loanId, eventType: payload.eventType, status: payload.status, receivedAt: new Date().toISOString() } }];"},
+      "id": "8b19d036-2463-43ad-8ff0-19ecb36ea1f2",
+      "name": "Verify Signature and Prepare Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Request Event Webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify Signature and Prepare Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "errorWorkflow": "fba2a281-ae9f-4c69-8673-7fa89e9f724e"
+  },
+  "versionId": "470bb884-b353-4f71-a891-3f128f06b348",
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}

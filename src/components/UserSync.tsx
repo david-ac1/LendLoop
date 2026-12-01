@@ -45,19 +45,22 @@ export function CurrentUserProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (!isAuthenticated) {
       attemptedRef.current = false;
-      setSyncError(null);
       return;
     }
     if (attemptedRef.current) return;
     attemptedRef.current = true;
 
     let cancelled = false;
-    storeUser({}).catch((error: unknown) => {
-      if (cancelled) return;
-      // Allow a manual retry without risking an automatic loop.
-      attemptedRef.current = false;
-      setSyncError(getErrorMessage(error));
-    });
+    storeUser({})
+      .then(() => {
+        if (!cancelled) setSyncError(null);
+      })
+      .catch((error: unknown) => {
+        if (cancelled) return;
+        // Allow a manual retry without risking an automatic loop.
+        attemptedRef.current = false;
+        setSyncError(getErrorMessage(error));
+      });
 
     return () => {
       cancelled = true;

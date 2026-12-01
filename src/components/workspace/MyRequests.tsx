@@ -16,6 +16,7 @@ import {
   StatusPill,
   TrustedBadge,
 } from "../ui";
+import LatestAutomationActivity from "./LatestAutomationActivity";
 
 type RequestSummary = {
   _id: Id<"loans">;
@@ -81,7 +82,7 @@ function RequestRow({ request }: { request: RequestSummary }) {
         <StatusPill status={request.status} />
       </div>
 
-      <RequestEvents loanId={request._id} />
+      <LatestAutomationActivity loanId={request._id} />
 
       {request.status === "approved" ? (
         <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
@@ -94,38 +95,5 @@ function RequestRow({ request }: { request: RequestSummary }) {
         <ErrorNote>{error}</ErrorNote>
       ) : null}
     </li>
-  );
-}
-
-const EVENT_LABEL: Record<string, string> = {
-  request_created: "Request created",
-  status_changed: "Status changed",
-  overdue_reminder: "Overdue reminder",
-};
-
-function RequestEvents({ loanId }: { loanId: Id<"loans"> }) {
-  const events = useQuery(api.loans.eventsForLoan, { loanId });
-
-  if (events === undefined || events.length === 0) {
-    return null;
-  }
-
-  return (
-    <div className="border-t border-border pt-3">
-      <p className="mb-1.5 text-xs font-medium uppercase tracking-wide text-muted">Activity</p>
-      <ul className="flex flex-col gap-1">
-        {events.map((event) => (
-          <li key={event._id} className="flex items-baseline justify-between gap-3 text-xs">
-            <span className="text-text">
-              <span className="font-medium">{EVENT_LABEL[event.eventType] ?? event.eventType}</span>
-              {event.summary ? ` — ${event.summary}` : ""}
-            </span>
-            <time className="shrink-0 text-muted">
-              {new Date(event.createdAt).toISOString().slice(0, 16).replace("T", " ")}
-            </time>
-          </li>
-        ))}
-      </ul>
-    </div>
   );
 }
