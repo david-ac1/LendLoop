@@ -1,0 +1,272 @@
+{
+  "id": "169cc2ca-e6d7-43c0-b3a2-025916f0ee32",
+  "name": "LendLoop Overdue Reminders",
+  "active": false,
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "daysInterval": 1,
+              "triggerAtHour": 8,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "9f7b4ed0-39d0-40d2-abf4-43d4ae85d33a",
+      "name": "Daily at 08:00 UTC",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        240,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('WEBHOOK_HMAC_SECRET is not configured');\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst message = `${timestamp}.GET./api/loans/overdue`;\nconst signature = `sha256=${crypto.createHmac('sha256', secret).update(message).digest('hex')}`;\nreturn [{ json: { timestamp, signature } }];"
+      },
+      "id": "ad763c25-7747-44f7-9e68-321bb8a15552",
+      "name": "Sign Overdue GET",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        460,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "={{ $env.CONVEX_SITE_URL }}/api/loans/overdue",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "b0b165da-696a-4b85-8d75-dcd7b25fd00e",
+      "name": "Fetch Overdue Loans",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        700,
+        320
+      ],
+      "alwaysOutputData": true,
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForAllItems",
+        "language": "javaScript",
+        "jsCode": "const loans = $input.all().flatMap(({ json }) => {\n  if (Array.isArray(json)) return json;\n  return json && typeof json.loanId === 'string' ? [json] : [];\n});\nreturn [{ json: { loans } }];"
+      },
+      "id": "ae19f6bf-46b3-4230-9658-c614878878f6",
+      "name": "Collect Overdue Loans",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        940,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "fieldToSplitOut": "loans",
+        "include": "allOtherFields",
+        "options": {}
+      },
+      "id": "87b4305b-15e4-4f58-91cc-e4e5f2f44f91",
+      "name": "Split Out Overdue Loans",
+      "type": "n8n-nodes-base.splitOut",
+      "typeVersion": 1.1,
+      "position": [
+        1180,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const notification = {\n  borrowerName: $json.borrowerName,\n  borrowerEmail: $json.borrowerEmail,\n  toolName: $json.toolName,\n  endDate: $json.endDate,\n};\nconsole.log(`[Mock overdue notification] ${JSON.stringify(notification)}`);\nreturn $input.item;"
+      },
+      "id": "f40bb104-21fa-4fb3-9c3b-e73c8e327d0c",
+      "name": "Mock Reminder Notification",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1420,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "mode": "runOnceForEachItem",
+        "language": "javaScript",
+        "jsCode": "const crypto = require('crypto');\nconst secret = $env.WEBHOOK_HMAC_SECRET;\nif (!secret) throw new Error('WEBHOOK_HMAC_SECRET is not configured');\nconst item = $json;\nconst rawBody = JSON.stringify({ loanId: item.loanId, dateKey: item.dateKey });\nconst timestamp = String(Math.floor(Date.now() / 1000));\nconst signature = `sha256=${crypto.createHmac('sha256', secret).update(`${timestamp}.${rawBody}`).digest('hex')}`;\nreturn { json: { rawBody, timestamp, signature } };"
+      },
+      "id": "f1c3dafe-0c8f-42e7-99bb-7b0a4da722ad",
+      "name": "Sign Reminder Write-Back",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1660,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $env.CONVEX_SITE_URL }}/api/loans/record-reminder",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            },
+            {
+              "name": "X-LendLoop-Timestamp",
+              "value": "={{ $json.timestamp }}"
+            },
+            {
+              "name": "X-LendLoop-Signature",
+              "value": "={{ $json.signature }}"
+            }
+          ]
+        },
+        "sendBody": true,
+        "contentType": "raw",
+        "rawContentType": "application/json",
+        "body": "={{ $json.rawBody }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "82d041c2-44e7-45f3-a9b0-f1ef898209d1",
+      "name": "Record Reminder",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1900,
+        320
+      ],
+      "retryOnFail": true,
+      "maxTries": 3,
+      "waitBetweenTries": 1000
+    }
+  ],
+  "connections": {
+    "Daily at 08:00 UTC": {
+      "main": [
+        [
+          {
+            "node": "Sign Overdue GET",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Overdue GET": {
+      "main": [
+        [
+          {
+            "node": "Fetch Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "Collect Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "Split Out Overdue Loans",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Split Out Overdue Loans": {
+      "main": [
+        [
+          {
+            "node": "Mock Reminder Notification",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mock Reminder Notification": {
+      "main": [
+        [
+          {
+            "node": "Sign Reminder Write-Back",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sign Reminder Write-Back": {
+      "main": [
+        [
+          {
+            "node": "Record Reminder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "UTC",
+    "errorWorkflow": "fba2a281-ae9f-4c69-8673-7fa89e9f724e"
+  },
+  "tags": []
+}

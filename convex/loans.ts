@@ -1,9 +1,15 @@
 import { v } from "convex/values";
+import { paginationOptsValidator } from "convex/server";
 import { internal } from "./_generated/api";
 import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
-import { mutation, query } from "./_generated/server";
+import {
+  internalMutation,
+  internalQuery,
+  mutation,
+  query,
+} from "./_generated/server";
 import {
   assertCanActOnLoanRequest,
   requireAdmin,
@@ -384,5 +390,111 @@ export const eventsForLoan = query({
       summary: event.summary,
       createdAt: event.createdAt,
     }));
+  },
+});
+
+const overdueReminderCandidateValidator = v.object({
+  loanId: v.id("loans"),
+  toolName: v.string(),
+  endDate: v.string(),
+  borrowerName: v.string(),
+  borrowerEmail: v.string(),
+  dateKey: v.string(),
+});
+
+/**
+ * Return one page of approved, overdue loans that have not been reminded today.
+ * The date index bounds the scan and pagination lets the HTTP action fetch all
+ * matching rows without an unbounded table read.
+ */
+export const overdueReminderCandidatesPage = internalQuery({
+  args: {
+    dateKey: v.string(),
+    paginationOpts: paginationOptsValidator,
+  },
+  returns: v.object({
+    page: v.array(overdueReminderCandidateValidator),
+    isDone: v.boolean(),
+    continueCursor: v.string(),
+  }),
+  handler: async (ctx, args) => {
+    const page = await ctx.db
+      .query("loans")
+      .withIndex("by_status_and_endDate", (q) =>
+        q.eq("status", "approved").lt("endDate", args.dateKey),
+      )
+      .order("asc")
+      .paginate(args.paginationOpts);
+
+    const candidates = [];
+    for (const loan of page.page) {
+      if (loan.lastReminderDateKey === args.dateKey) continue;
+
+      const tool = await ctx.db.get(loan.toolId);
+      const borrower = await ctx.db.get(loan.borrowerId);
+      if (tool === null || borrower === null) continue;
+
+      candidates.push({
+        loanId: loan._id,
+        toolName: tool.name,
+        endDate: loan.endDate,
+        borrowerName: borrower.name,
+        borrowerEmail: borrower.email,
+        dateKey: args.dateKey,
+      });
+    }
+
+    return {
+      page: candidates,
+      isDone: page.isDone,
+      continueCursor: page.continueCursor,
+    };
+  },
+});
+
+/** Atomically record one overdue reminder per loan and UTC date. */
+export const recordOverdueReminder = internalMutation({
+  args: {
+    loanId: v.id("loans"),
+    dateKey: v.string(),
+  },
+  returns: v.object({
+    ok: v.boolean(),
+    deduplicated: v.boolean(),
+  }),
+  handler: async (ctx, args) => {
+    const idempotencyKey = `${args.loanId}:${args.dateKey}`;
+    const existing = await ctx.db
+      .query("automationEvents")
+      .withIndex("by_idempotencyKey", (q) =>
+        q.eq("idempotencyKey", idempotencyKey),
+      )
+      .unique();
+
+    if (existing !== null) {
+      return { ok: true, deduplicated: true };
+    }
+
+    const loan = await ctx.db.get(args.loanId);
+    if (loan === null) {
+      throw new Error("Loan not found");
+    }
+    if (loan.status !== "approved" || loan.endDate >= args.dateKey) {
+      throw new Error("Loan is no longer overdue and approved");
+    }
+
+    await ctx.db.insert("automationEvents", {
+      loanId: args.loanId,
+      eventType: "overdue_reminder",
+      idempotencyKey,
+      summary: `Overdue reminder sent for ${args.dateKey}.`,
+      createdAt: Date.now(),
+    });
+    await ctx.db.patch(args.loanId, {
+      lastReminderSentAt: Date.now(),
+      lastReminderDateKey: args.dateKey,
+    });
+
+    return { ok: true, deduplicated: false };
   },
 });

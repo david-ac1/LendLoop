@@ -47,7 +47,8 @@ export default defineSchema({
     .index("by_tool", ["toolId"])
     .index("by_owner", ["ownerId"])
     .index("by_borrower", ["borrowerId"])
-    .index("by_status", ["status"]),
+    .index("by_status", ["status"])
+    .index("by_status_and_endDate", ["status", "endDate"]),
 
   automationEvents: defineTable({
     loanId: v.id("loans"),

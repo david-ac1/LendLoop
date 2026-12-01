@@ -1,6 +1,6 @@
 /// <reference types="vite/client" />
 import { convexTest, type TestConvex } from "convex-test";
-import { describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 import { api, internal } from "./_generated/api";
 import type { Id } from "./_generated/dataModel";
 import schema from "./schema";
@@ -34,6 +34,69 @@ async function toolAvailable(t: T, toolId: Id<"tools">) {
   const tool = await t.run(async (ctx) => ctx.db.get(toolId));
   if (tool === null) throw new Error("tool not found");
   return tool.available;
+}
+
+async function seedLoan(
+  t: T,
+  args: {
+    toolId: Id<"tools">;
+    ownerId: Id<"users">;
+    borrowerId: Id<"users">;
+    endDate: string;
+    status: "approved" | "returned";
+    lastReminderDateKey?: string;
+  },
+) {
+  return await t.run(async (ctx) =>
+    ctx.db.insert("loans", {
+      toolId: args.toolId,
+      ownerId: args.ownerId,
+      borrowerId: args.borrowerId,
+      startDate: args.endDate,
+      endDate: args.endDate,
+      status: args.status,
+      ...(args.lastReminderDateKey
+        ? { lastReminderDateKey: args.lastReminderDateKey }
+        : {}),
+    }),
+  );
+}
+
+const HTTP_TEST_SECRET = "test-webhook-secret";
+
+async function signatureFor(message: string) {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(HTTP_TEST_SECRET),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const digest = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(message),
+  );
+  const hex = Array.from(new Uint8Array(digest))
+    .map((byte) => byte.toString(16).padStart(2, "0"))
+    .join("");
+  return `sha256=${hex}`;
+}
+
+async function signedHeaders(
+  method: "GET" | "POST",
+  path: string,
+  timestamp: string,
+  body = "",
+) {
+  const message =
+    method === "GET"
+      ? `${timestamp}.${method}.${path}`
+      : `${timestamp}.${body}`;
+  return {
+    "X-LendLoop-Timestamp": timestamp,
+    "X-LendLoop-Signature": await signatureFor(message),
+  };
 }
 
 describe("tool ownership vs admin", () => {
@@ -272,5 +335,194 @@ describe("automation event recording", () => {
         .take(10),
     );
     expect(storedEvents).toHaveLength(1);
+  });
+});
+
+describe("signed overdue reminder HTTP endpoints", () => {
+  beforeEach(() => {
+    vi.stubEnv("WEBHOOK_HMAC_SECRET", HTTP_TEST_SECRET);
+  });
+
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  const authenticatedRoutes = [
+    {
+      path: "/api/loans/overdue",
+      method: "GET" as const,
+    },
+    {
+      path: "/api/loans/record-reminder",
+      method: "POST" as const,
+      body: JSON.stringify({
+        loanId: "invalid-for-authentication-test",
+        dateKey: "2026-01-01",
+      }),
+    },
+  ];
+
+  test.each(authenticatedRoutes)(
+    "$method $path rejects an invalid HMAC signature",
+    async ({ path, method, body }) => {
+      const t = convexTest(schema, modules);
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      const headers = await signedHeaders(method, path, timestamp, body);
+
+      const response = await t.fetch(path, {
+        method,
+        headers: {
+          ...headers,
+          "X-LendLoop-Signature": `sha256=${"0".repeat(64)}`,
+        },
+        ...(body === undefined ? {} : { body }),
+      });
+
+      expect(response.status).toBe(401);
+    },
+  );
+
+  test.each(authenticatedRoutes)(
+    "$method $path rejects a correctly signed but stale request",
+    async ({ path, method, body }) => {
+      const t = convexTest(schema, modules);
+      const timestamp = (Math.floor(Date.now() / 1000) - 301).toString();
+      const headers = await signedHeaders(method, path, timestamp, body);
+
+      const response = await t.fetch(path, {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+      });
+
+      expect(response.status).toBe(401);
+    },
+  );
+
+  test("GET returns only overdue approved loans not yet reminded today", async () => {
+    const t = convexTest(schema, modules);
+    const ownerId = await seedUser(t, "reminder-owner");
+    const borrowerId = await seedUser(t, "reminder-borrower");
+    const toolId = await seedTool(t, "reminder-owner", "Community Drill");
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(`${dateKey}T00:00:00.000Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const overdueDate = yesterday.toISOString().slice(0, 10);
+    const tomorrow = new Date(`${dateKey}T00:00:00.000Z`);
+    tomorrow.setUTCDate(tomorrow.getUTCDate() + 1);
+
+    const overdueLoanId = await seedLoan(t, {
+      toolId,
+      ownerId,
+      borrowerId,
+      endDate: overdueDate,
+      status: "approved",
+    });
+    await seedLoan(t, {
+      toolId,
+      ownerId,
+      borrowerId,
+      endDate: tomorrow.toISOString().slice(0, 10),
+      status: "approved",
+    });
+    await seedLoan(t, {
+      toolId,
+      ownerId,
+      borrowerId,
+      endDate: overdueDate,
+      status: "returned",
+    });
+    await seedLoan(t, {
+      toolId,
+      ownerId,
+      borrowerId,
+      endDate: overdueDate,
+      status: "approved",
+      lastReminderDateKey: dateKey,
+    });
+
+    const timestamp = Math.floor(Date.now() / 1000).toString();
+    const response = await t.fetch("/api/loans/overdue", {
+      method: "GET",
+      headers: await signedHeaders(
+        "GET",
+        "/api/loans/overdue",
+        timestamp,
+      ),
+    });
+
+    expect(response.status).toBe(200);
+    await expect(response.json()).resolves.toEqual([
+      {
+        loanId: overdueLoanId,
+        toolName: "Community Drill",
+        endDate: overdueDate,
+        borrowerName: "reminder-borrower",
+        borrowerEmail: "reminder-borrower@example.com",
+        dateKey,
+      },
+    ]);
+  });
+
+  test("POST records one event and deduplicates repeated loan/date writes", async () => {
+    const t = convexTest(schema, modules);
+    const ownerId = await seedUser(t, "writeback-owner");
+    const borrowerId = await seedUser(t, "writeback-borrower");
+    const toolId = await seedTool(t, "writeback-owner");
+    const dateKey = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(`${dateKey}T00:00:00.000Z`);
+    yesterday.setUTCDate(yesterday.getUTCDate() - 1);
+    const loanId = await seedLoan(t, {
+      toolId,
+      ownerId,
+      borrowerId,
+      endDate: yesterday.toISOString().slice(0, 10),
+      status: "approved",
+    });
+    const body = JSON.stringify({ loanId, dateKey });
+
+    const sendWriteBack = async () => {
+      const timestamp = Math.floor(Date.now() / 1000).toString();
+      return await t.fetch("/api/loans/record-reminder", {
+        method: "POST",
+        headers: await signedHeaders(
+          "POST",
+          "/api/loans/record-reminder",
+          timestamp,
+          body,
+        ),
+        body,
+      });
+    };
+
+    const firstResponse = await sendWriteBack();
+    const secondResponse = await sendWriteBack();
+
+    expect(firstResponse.status).toBe(200);
+    await expect(firstResponse.json()).resolves.toEqual({
+      ok: true,
+      deduplicated: false,
+    });
+    expect(secondResponse.status).toBe(200);
+    await expect(secondResponse.json()).resolves.toEqual({
+      ok: true,
+      deduplicated: true,
+    });
+
+    const idempotencyKey = `${loanId}:${dateKey}`;
+    const storedEvents = await t.run(async (ctx) =>
+      ctx.db
+        .query("automationEvents")
+        .withIndex("by_idempotencyKey", (q) =>
+          q.eq("idempotencyKey", idempotencyKey),
+        )
+        .take(10),
+    );
+    const storedLoan = await t.run(async (ctx) => ctx.db.get(loanId));
+
+    expect(storedEvents).toHaveLength(1);
+    expect(storedEvents[0]?.eventType).toBe("overdue_reminder");
+    expect(storedLoan?.lastReminderDateKey).toBe(dateKey);
+    expect(storedLoan?.lastReminderSentAt).toEqual(expect.any(Number));
   });
 });
