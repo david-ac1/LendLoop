@@ -365,6 +365,45 @@ describe("automation event recording", () => {
     );
     expect(storedEvents).toHaveLength(1);
   });
+
+  test("dispatch is a logged no-op when the n8n webhook URL is unset", async () => {
+    const t = convexTest(schema, modules);
+    await seedUser(t, "owner");
+    await seedUser(t, "borrower");
+    const toolId = await seedTool(t, "owner");
+    const loanId = await t
+      .withIdentity({ subject: "borrower" })
+      .mutation(api.loans.requestBorrow, {
+        toolId,
+        startDate: "2026-07-01",
+        endDate: "2026-07-02",
+      });
+
+    vi.stubEnv("N8N_REQUEST_WEBHOOK_URL", "");
+    try {
+      await expect(
+        t.action(internal.notifications.dispatchRequestEvent, {
+          loanId,
+          eventType: "request_created",
+          status: "pending",
+          startDate: "2026-07-01",
+          endDate: "2026-07-02",
+        }),
+      ).resolves.toBeNull();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const recorded = await t.run(async (ctx) =>
+      ctx.db
+        .query("automationEvents")
+        .withIndex("by_idempotencyKey", (q) =>
+          q.eq("idempotencyKey", `${loanId}:request_created:pending`),
+        )
+        .unique(),
+    );
+    expect(recorded?.summary).toMatch(/skipped/);
+  });
 });
 
 describe("signed overdue reminder HTTP endpoints", () => {
