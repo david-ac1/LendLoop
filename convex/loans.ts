@@ -5,6 +5,7 @@ import schema from "./schema";
 import type { Doc, Id } from "./_generated/dataModel";
 import type { MutationCtx, QueryCtx } from "./_generated/server";
 import {
+  env,
   internalMutation,
   internalQuery,
   mutation,
@@ -36,12 +37,7 @@ async function scheduleRequestEvent(
     endDate: string;
   },
 ) {
-  if (
-    typeof process === "undefined" ||
-    !process.env.N8N_REQUEST_WEBHOOK_URL
-  ) {
-    return;
-  }
+  if (!env.N8N_REQUEST_WEBHOOK_URL) return;
 
   await ctx.scheduler.runAfter(
     0,

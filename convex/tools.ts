@@ -30,7 +30,7 @@ export const listPublicTools = query({
   handler: async (ctx) => {
     const tools = await ctx.db
       .query("tools")
-      .filter((q) => q.eq(q.field("available"), true))
+      .withIndex("by_available", (q) => q.eq("available", true))
       .take(50);
 
     return tools.map((tool) => ({

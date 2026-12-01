@@ -141,6 +141,35 @@ describe("tool ownership vs admin", () => {
   });
 });
 
+describe("public tool projection", () => {
+  test("returns only available tools with the public fields", async () => {
+    const t = convexTest(schema, modules);
+    const ownerId = await seedUser(t, "owner");
+    const visibleToolId = await seedTool(t, "owner", "Public drill");
+    await t.run(async (ctx) =>
+      ctx.db.insert("tools", {
+        ownerId,
+        name: "Unavailable saw",
+        category: "power tools",
+        condition: "good",
+        description: "Must not appear in the public list",
+        available: false,
+      }),
+    );
+
+    const tools = await t.query(api.tools.listPublicTools, {});
+
+    expect(tools).toEqual([
+      { _id: visibleToolId, name: "Public drill", category: "power tools" },
+    ]);
+    expect(Object.keys(tools[0] ?? {}).sort()).toEqual([
+      "_id",
+      "category",
+      "name",
+    ]);
+  });
+});
+
 describe("respondToRequest authorization", () => {
   test("the borrower (non-owner) cannot approve the request", async () => {
     const t = convexTest(schema, modules);

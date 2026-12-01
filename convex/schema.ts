@@ -27,7 +27,8 @@ export default defineSchema({
     available: v.boolean(),
   })
     .index("by_owner", ["ownerId"])
-    .index("by_category", ["category"]),
+    .index("by_category", ["category"])
+    .index("by_available", ["available"]),
 
   loans: defineTable({
     toolId: v.id("tools"),
