@@ -9,6 +9,14 @@ LendLoop is a neighborhood tool-lending board. Members list tools, request date-
 
 **Live deployment:** <https://lend-loop-steel.vercel.app/>
 
+## Demo
+
+A 110-second silent walkthrough: public browse, Clerk sign-in, requesting a borrow, the request lifecycle, incoming approvals, admin oversight, and the signed automation pipeline.
+
+[![LendLoop demo — click to play the 110-second walkthrough](demo/LendLoop-poster.png)](demo/LendLoop-demo.mp4)
+
+▶ [Watch the silent demo](demo/LendLoop-demo.mp4) — MP4, 1920×1080, 110s, no audio. Generated from `demo/lendloop-demo.html` with `node demo/render-demo.mjs`.
+
 ## Stack
 
 - Next.js App Router, React, and TypeScript
